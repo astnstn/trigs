@@ -1,0 +1,117 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Trig GPS test</title>
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">
+<style>
+*{box-sizing:border-box}
+body{margin:0;height:100vh;height:100dvh;display:flex;flex-direction:column;font:16px/1.4 system-ui,sans-serif;background:#17351f;color:#fff}
+#map{flex:1;min-height:0;background:#cfdccb}
+#panel{padding:14px 16px 20px}
+#status{margin:0 0 10px}
+dl{display:grid;grid-template-columns:1fr 1fr;gap:8px 16px;margin:0 0 14px}
+dt{font-size:13px;opacity:.75}
+dd{margin:0;font-size:19px;font-weight:600;font-variant-numeric:tabular-nums}
+button{width:100%;min-height:48px;border:0;border-radius:10px;background:#ffd23f;color:#17351f;font:600 17px system-ui,sans-serif}
+</style>
+</head>
+<body>
+<div id="map"></div>
+<div id="panel">
+  <p id="status">Tap start, then allow location.</p>
+  <dl>
+    <div><dt>Latitude</dt><dd id="lat">-</dd></div>
+    <div><dt>Longitude</dt><dd id="lon">-</dd></div>
+    <div><dt>Accuracy</dt><dd id="acc">-</dd></div>
+    <div><dt>Walked</dt><dd id="dist">0 m</dd></div>
+  </dl>
+  <button id="go">Start tracking</button>
+</div>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
+<script>
+const $ = id => document.getElementById(id);
+const status = t => { $('status').textContent = t; };
+let watch = null, lock = null, last = null, walked = 0;
+let map, dot, ring, trail;
+
+// The numbers still work if the map library can't load.
+if (window.L) {
+  map = L.map('map').setView([54.5, -3], 5);
+  L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png',
+    { maxZoom: 19, attribution: '&copy; OpenStreetMap contributors' }).addTo(map);
+}
+
+function metres(a, b) {
+  const r = Math.PI / 180, dLat = (b[0] - a[0]) * r, dLon = (b[1] - a[1]) * r;
+  const h = Math.sin(dLat / 2) ** 2 +
+    Math.cos(a[0] * r) * Math.cos(b[0] * r) * Math.sin(dLon / 2) ** 2;
+  return 12742000 * Math.asin(Math.sqrt(h));
+}
+
+function onFix({ coords }) {
+  const p = [coords.latitude, coords.longitude], acc = coords.accuracy;
+  $('lat').textContent = p[0].toFixed(5);
+  $('lon').textContent = p[1].toFixed(5);
+  $('acc').textContent = '±' + Math.round(acc) + ' m';
+  status(acc > 500 ? 'Only getting a rough location. Turn on precise location for your browser.'
+    : acc > 30 ? 'Got you, still sharpening up...' : 'Good fix. Go for a wander.');
+
+  if (map) {
+    if (!dot) {
+      ring = L.circle(p, { radius: acc, weight: 1, color: '#1463d8', fillOpacity: .12 }).addTo(map);
+      trail = L.polyline([], { color: '#d6283b', weight: 4 }).addTo(map);
+      dot = L.circleMarker(p, { radius: 8, color: '#fff', weight: 3, fillColor: '#1463d8', fillOpacity: 1 }).addTo(map);
+      map.setView(p, 17);
+    } else {
+      dot.setLatLng(p); ring.setLatLng(p).setRadius(acc); map.panTo(p);
+    }
+  }
+
+  // Ignore poor fixes and jitter, so standing still doesn't clock up distance.
+  if (acc > 30) return;
+  const step = last ? metres(last, p) : 0;
+  if (last && step < Math.max(5, acc / 2)) return;
+  walked += step; last = p;
+  $('dist').textContent = walked < 1000 ? Math.round(walked) + ' m' : (walked / 1000).toFixed(2) + ' km';
+  if (trail) trail.addLatLng(p);
+}
+
+function onError(e) {
+  if (e.code === 1) {
+    stop();
+    status('Location is blocked. Allow it for this site in your browser settings, then tap start.');
+  } else status('No fix yet. Try outside, with a clear view of the sky.');
+}
+
+async function keepAwake() {
+  try { lock = await navigator.wakeLock.request('screen'); } catch { /* optional */ }
+}
+
+function start() {
+  if (!window.isSecureContext || !navigator.geolocation)
+    return status('GPS needs an https:// address. Host this file, then open that link.');
+  status('Looking for satellites...');
+  last = null;
+  watch = navigator.geolocation.watchPosition(onFix, onError,
+    { enableHighAccuracy: true, maximumAge: 0, timeout: 30000 });
+  $('go').textContent = 'Stop';
+  keepAwake();
+}
+
+function stop() {
+  navigator.geolocation.clearWatch(watch);
+  watch = null;
+  if (lock) { lock.release(); lock = null; }
+  $('go').textContent = 'Start tracking';
+  status('Stopped.');
+}
+
+$('go').onclick = () => watch === null ? start() : stop();
+document.addEventListener('visibilitychange', () => {
+  if (!document.hidden && watch !== null) keepAwake();
+});
+</script>
+</body>
+</html>
